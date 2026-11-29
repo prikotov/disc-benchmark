@@ -76,7 +76,7 @@ SSL (LE) работает. `rrsync` не установлен — постави
 - [x] деплой-юзер создаёт каталоги и пишет в свой путь (rrsync -wo);
 - [x] БД не нужна (SQLite в своём пути);
 - [x] изоляция версий: open_basedir per-version — проверено;
-- [ ] выполнить шаги провижининга из `infra/aserv.md`.
+- [x] провижининг выполнен 2026-11-29 (см. `infra/aserv.md`, раздел «Статус»);
 
 Переменные: `DISC_DEPLOY_HOST` (task.ai-aid.pro / aserv),
 `DISC_DEPLOY_USER` (disc), `DISC_DEPLOY_ROOT` (/srv/disc),

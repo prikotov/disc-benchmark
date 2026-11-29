@@ -1,11 +1,22 @@
 # aserv: провижининг прод-деплоя команд
 
-Одноразовые шаги владельца на aserv (ai-aid.pro) перед серией полных
-прогонов. Схема проверена тестовым стендом 2026-11-28 (результаты —
-в `../INFRA.md` §3). Все пути и паттерны здесь — рабочие, проверенные.
+Одноразовые шаги на aserv (ai-aid.pro) перед серией полных прогонов.
+Схема проверена тестовым стендом 2026-11-28 и обкатана на проде
+2026-11-29 (результаты — в `../INFRA.md` §3). Секреты в этот файл и в
+git не попадают: значения подставляются владельцем на сервере.
 
-Секреты в этот файл и в git не попадают: значения подставляются из
-вопросов владельца на сервере.
+## Статус
+
+**Выполнен 2026-11-29** (ассистентом, по поручению владельца): юзер
+`disc`, пул `wwwdisc`, nginx-блок (без секретов — плейсхолдеры
+закомментированы), rrsync, ключ + authorized_keys, `.env.local`
+дополнен `DISC_DEPLOY_*`. Конец-в-конец проверен: PHP исполняется,
+open_basedir режет `/etc/passwd` и прод task, статика 200, pull и shell
+отвергаются, снос версии работает.
+
+**Осталось от владельца**: вписать значения секретов в `fastcgi_param`
+(SMTP DSN, LLM-ключ) в `/etc/nginx/conf.d/task.ai-aid.pro.conf`, когда
+будут выданы для продакшена (раскомментировать 4 строки).
 
 ## 1. Пользователь и каталог
 
@@ -14,7 +25,8 @@ sudo useradd -m -s /bin/bash disc          # shell нужен владельцу
                                             # агенту он недоступен (rrsync -wo)
 sudo mkdir -p /srv/disc
 sudo chown disc:disc /srv/disc
-sudo chmod 750 /srv/disc                   # листинг только у владельца
+sudo chmod 751 /srv/disc                   # x без r для others: nginx проходит,
+                                            # листинг запрещён
 ```
 
 ## 2. Пул php-fpm `wwwdisc` (второй слой изоляции)
@@ -43,17 +55,22 @@ sudo systemctl enable --now php-fpm && sudo systemctl reload php-fpm
 
 (Отдельный пул — чтобы код команд выполнялся юзером `disc`, а не
 apache/wwwtask; `php_admin_value` в пуле — второй слой после
-per-request `PHP_VALUE` из nginx.)
+per-request `PHP_VALUE` из nginx. Лог пула:
+`/var/log/php-fpm/wwwdisc-error.log`.)
 
 ## 3. Nginx: generic-блок для всех версий
 
 Вставить в `server { server_name task.ai-aid.pro; … }`
 (`/etc/nginx/conf.d/task.ai-aid.pro.conf`) **до** существующего
-`location ~ \.php$`:
+`location ~ \.php$` (модификатор `^~` бьёт regex независимо от порядка).
+Бэкап: `task.ai-aid.pro.conf.bak-20261129-disc`.
 
 ```nginx
-    # ---- DISC team deployments (generic, версия = каталог) ----
+    # ---- DISC team deployments (generic; версия = каталог /srv/disc/disc-v-*) ----
     location ^~ /disc-v- {
+        root /srv/disc;                     # ОБЯЗАТЕЛЬНО: иначе унаследует
+                                            # docroot прод-сервера («Primary
+                                            # script unknown»)
         try_files $uri $uri/ =404;
 
         location ~ ^/disc-v-(?<ver>[^/]+)(?<rest>/.*)\.php$ {
@@ -64,10 +81,10 @@ per-request `PHP_VALUE` из nginx.)
 upload_tmp_dir=/srv/disc/disc-v-$ver/var/tmp";
             # секреты продакшена: значения вписывает владелец, в git не
             # попадают; код команд читает их из $_SERVER
-            fastcgi_param DISC_SMTP_DSN "<из .env.local владельца>";
-            fastcgi_param DISC_LLM_BASE_URL "<…>";
-            fastcgi_param DISC_LLM_MODEL "<…>";
-            fastcgi_param DISC_LLM_KEY "<…>";
+            # fastcgi_param DISC_SMTP_DSN "<из .env.local владельца>";
+            # fastcgi_param DISC_LLM_BASE_URL "<…>";
+            # fastcgi_param DISC_LLM_MODEL "<…>";
+            # fastcgi_param DISC_LLM_KEY "<…>";
         }
     }
 ```
@@ -78,9 +95,12 @@ upload_tmp_dir=/srv/disc/disc-v-$ver/var/tmp";
 
 ## 4. rrsync (канал деплоя без shell)
 
+В tarball rsync лежит в `support/` (в репо-мастере путь другой — 404):
+
 ```bash
-curl -fsSL -o /tmp/rrsync https://raw.githubusercontent.com/RsyncProject/rsync/master/rrsync \
-  && sudo install -m 0755 /tmp/rrsync /usr/local/bin/rrsync
+curl -fsSL -o /tmp/rr.tar.gz https://download.samba.org/pub/rsync/src/rsync-3.2.7.tar.gz
+cd /tmp && tar -xzf rr.tar.gz rsync-3.2.7/support/rrsync
+sudo install -m 0755 rsync-3.2.7/support/rrsync /usr/local/bin/rrsync
 ```
 
 ## 5. SSH-ключ и forced command
@@ -96,30 +116,48 @@ sudo chown disc:disc /home/disc/.ssh/authorized_keys && sudo chmod 600 /home/dis
 
 - `rrsync -wo` — канал только заливка: без shell, без чтения
   (включая собственные файлы — они есть у команды локально).
-- `from=` — ключ работает только с адресов владельца (второй эшелон:
-  sshd/firewall — по решению владельца; WireGuard-вариант описан в
-  обсуждении, здесь по умолчанию не требуется).
+- `from=` — aserv видит машины домашней сети по их LAN-адресу;
+  фактический `from="192.168.0.33"` (minisforum, машина раннера).
 
-## 6. Проверка конца-в-конец (после провижининга)
+## 6. Проверка конца-в-конец (выполнена)
 
 ```bash
 # с машины владельца:
-rsync -e "ssh -i ~/.disc-keys/disc-deploy" -r --delete \
-  <тестовый каталог>/ disc@aserv:/srv/disc/disc-v-selfcheck/
-curl -fsS https://task.ai-aid.pro/disc-v-selfcheck/ | head   # 200 + вывод index.php
+rsync -e "ssh -i ~/.disc-keys/disc-deploy" -rltD --chmod=D755,F644 \
+  <тестовый каталог>/ disc@aserv:disc-v-selfcheck/
+curl -fsS "https://task.ai-aid.pro/disc-v-selfcheck/"        # 200 + вывод index.php
 ssh -i ~/.disc-keys/disc-deploy disc@aserv 'ls /'            # ДОЛЖЕН быть отказ (rrsync)
-# затем убрать тестовую версию:
-rsync -e "ssh -i ~/.disc-keys/disc-deploy" -r --delete --del empty/ disc@aserv:/srv/disc/disc-v-selfcheck/
+rsync -e "ssh -i ~/.disc-keys/disc-deploy" \
+  disc@aserv:disc-v-selfcheck/ /tmp/pull/                    # ДОЛЖЕН быть отказ (-wo)
+# снос тестовой версии: содержимое — каналом, каталог — руками:
+rsync -e "ssh -i ~/.disc-keys/disc-deploy" -a --delete empty/ disc@aserv:disc-v-selfcheck/
+sudo rm -rf /srv/disc/disc-v-selfcheck
 ```
 
-## Переменные для раннера (после провижининга)
+## Уроки обкатки (2026-11-29)
+
+- **rrsync-путь относительный**: таргет `disc@aserv:disc-v-<имя>/` —
+  **без** `/srv/disc` (jail подставляет корень сам; абсолютные пути
+  заворачиваются под него же).
+- **`--chmod=D755,F644` обязателен**: rsync `-a` тащит права источника
+  (mktemp даёт 700 — nginx не читает статику). Деплой всегда с
+  `--chmod`.
+- **`root /srv/disc;` внутри location** — иначе наследуется docroot
+  прод-сервера и fpm отвечает «Primary script unknown».
+- **Cloudflare кэширует 404**: первые проверки после деплоя гнать с
+  cache-buster `?cb=$(date +%s)`.
+- open_basedir per-version подтверждён на проде: `/etc/passwd` и
+  `/var/www/task` BLOCKED, свои файлы OK; секреты через
+  `fastcgi_param` → `getenv()` доставляются.
+
+## Переменные для раннера (записаны в `.env.local`)
 
 | env | значение |
 |---|---|
-| `DISC_DEPLOY_HOST` | `aserv` (ssh-алиас с машины владельца) |
+| `DISC_DEPLOY_HOST` | `aserv` |
 | `DISC_DEPLOY_USER` | `disc` |
-| `DISC_DEPLOY_ROOT` | `/srv/disc` |
-| `DISC_DEPLOY_KEY_FILE` | путь к `~/.disc-keys/disc-deploy` (файл вне репо) |
+| `DISC_DEPLOY_ROOT` | `/srv/disc` (rsync-таргет — `disc@aserv:disc-v-<имя>/`) |
+| `DISC_DEPLOY_KEY_FILE` | `/home/dp/.disc-keys/disc-deploy` |
 
 Ключ раннером загружается в `ssh-agent`, в песочницу идёт только сокет —
 агент пользуется ключом, но прочитать его не может.

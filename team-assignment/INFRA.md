@@ -65,8 +65,20 @@
       `v=spf1 ip4:90.188.12.103 ~all` — запись поднята на авторитетных
       NS и видна публичным резолверам (Google/Cloudflare/Yandex),
       синтаксис и IP верные. Direct-send postfix с aserv теперь проходит
-      SPF check у получателей. DKIM у direct-send нет (для серии
-      достаточно); релей `aiaid.pro` (SPF+DKIM) — опция на будущее.
+      SPF check у получателей.
+- [x] **DKIM + DMARC развёрнуты 2026-11-29** (после того как первое
+      письмо легло в спам Gmail): opendkim 2.11 на aserv, ключ RSA 2048
+      `default._domainkey.ai-aid.pro` (приватник только на сервере),
+      postfix подписывает `*@ai-aid.pro` (проверено: заголовок
+      DKIM-Signature в письмах). Владелец добавил в reg.ru TXT
+      `default._domainkey` (= публичному ключу бит-в-бит, сверено) и
+      `_dmarc` `v=DMARC1; p=none; sp=none`. Трио SPF pass + DKIM + DMARC
+      настроено. Урок: в стоковом /etc/opendkim.conf на RHEL `Mode v`
+      (только верификация) — для подписи менять на `Mode sv`.
+- [x] Тестовые письма №1–3 доставлены до Gmail (`status=sent 250
+      gsmtp`); размещение (инбокс/спам) и строки SPF/DKIM в «Оригинале
+      письма» подтверждает владелец. Письмо №1 (без DKIM) — спам;
+      №3 (SPF+DKIM+DMARC) — проверяется.
 - Яндекс-релей (prikotov.ru, mx.yandex.net) отпал: исходящий 465 к
   smtp.yandex.net с aserv закрыт (проверено 2026-11-29).
 

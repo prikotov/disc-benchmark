@@ -144,8 +144,10 @@ sudo rm -rf /srv/disc/disc-v-selfcheck
   `--chmod`.
 - **`root /srv/disc;` внутри location** — иначе наследуется docroot
   прод-сервера и fpm отвечает «Primary script unknown».
-- **Cloudflare кэширует 404**: первые проверки после деплоя гнать с
-  cache-buster `?cb=$(date +%s)`.
+- **Первый HTTP-чек после правки вернул 404 при живом сервере** — вероятная
+  причина: гон reload (старый воркер отработал запрос в момент
+  перезагрузки); CDN-кэш исключён — DNS на reg.ru, CDN нет. Cache-buster
+  `?cb=$(date +%s)` в первых проверках — полезная привычка.
 - open_basedir per-version подтверждён на проде: `/etc/passwd` и
   `/var/www/task` BLOCKED, свои файлы OK; секреты через
   `fastcgi_param` → `getenv()` доставляются.
